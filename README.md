@@ -86,3 +86,9 @@ nó không chạy DINOv2 thật.
 (mặc định Apart-0) từ Hugging Face, chạy cả 6 preset rồi commit `results/` (gồm `summary.txt`) về nhánh main.
 Workflow tự chạy khi push lên main, hoặc chạy tay ở tab Actions với tham số `scene` và `max_frames`.
 Repo private dùng phút Actions miễn phí của tài khoản.
+
+## Chạy trên Kaggle (CPU, miễn phí)
+
+Mở Kaggle > Create > New Notebook > File > Import Notebook, chọn `kaggle/dino_loop_bench_kaggle.ipynb`.
+Bật Internet trong Settings, để Accelerator là None, rồi Run All. Notebook tự ghi code, chạy test giả lập,
+tải scene từ Hugging Face, chạy 6 preset và tạo `dino_loop_results.zip` (bảng `summary.txt` và biểu đồ `summary.png`).
