@@ -1,0 +1,88 @@
+# dino-loop-bench: benchmark truy hồi loop bằng DINOv2, chạy CPU
+
+Đo xem DINOv2 tìm loop giữa các submap tốt đến đâu, theo đúng cách MAGiC-SLAM chia submap
+(mỗi 50 frame một submap), và đổi từng yếu tố một: crop, cách gộp feature, số view mỗi submap, mask.
+Không cần GPU, không cần chạy SLAM: dùng ảnh chụp thật và GT pose của ReplicaMultiagent.
+
+## Cài đặt
+
+```bash
+python3 -m pip install torch transformers pillow numpy   # bản CPU của torch là đủ
+git clone https://huggingface.co/datasets/voviktyl/ReplicaMultiagent   # như README của MAGiC-SLAM
+```
+
+Lần chạy đầu sẽ tải `facebook/dinov2-small` từ Hugging Face.
+
+## Chạy
+
+```bash
+# một preset
+python3 bench.py --scene ReplicaMultiagent/Apart-0 --preset B0 --threads 8
+# tất cả preset + bảng so sánh
+bash run_all.sh ReplicaMultiagent/Apart-0 results
+```
+
+Thử nhanh trên ít frame: thêm `--max-frames 500`.
+
+## Các preset
+
+| Preset | Crop | Gộp feature | View mỗi submap | Mask | Ý nghĩa |
+| --- | --- | --- | --- | --- | --- |
+| B0 | center 224 (HF processor) | mean cả CLS + patch | frame đầu | không | MAGiC-SLAM như bản phát hành |
+| B1 | không crop | mean cả CLS + patch | frame đầu | không | đo thiệt hại do crop |
+| B2 | center | GeM trên patch | frame đầu | không | đo tác động của cách gộp |
+| B3 | center | mean cả CLS + patch | mỗi 10 frame, lấy max | không | đo tác động góc nhìn |
+| B123 | không crop | GeM | mỗi 10 frame | không | gộp 3 cải tiến nhanh |
+| M4 | không crop | GeM | mỗi 10 frame | depth hợp lệ, bỏ cạnh depth | mask hình học rẻ |
+
+Tự chọn tổ hợp khác bằng `--preset custom --crop ... --pool ... --views ... --mask ...`.
+Đổi backbone bằng `--model facebook/dinov2-base` hoặc bản with-registers (code tự bỏ qua register token).
+
+## Ground truth
+
+Hai submap là loop khi có một cặp frame (lấy mỗi `--gt-frame-stride` frame) mà hơn `--gt-overlap` (mặc định 0.3)
+số điểm depth của frame này chiếu vào frame kia và khớp depth (sai số 5 cm + 5%), tính theo cả hai chiều, lấy min.
+GT pose của ReplicaMultiagent chung một hệ tọa độ cho mọi agent. GT được lưu cache và dùng chung cho mọi preset.
+
+- Inter: mỗi submap so với mọi submap của agent khác.
+- Intra: so với submap cùng agent cách ít nhất `--intra-gap` submap (mặc định 2). Khi camera đi chậm, hai submap
+  cách 2 vẫn có thể chồng lấn thật; tăng `--intra-gap` nếu chỉ muốn đếm những lần quay lại thật sự.
+
+## Kết quả
+
+Mỗi preset ghi vào `results/<scene>/<setting>/`:
+
+- `report.json`: R@1/5/10 trên các truy vấn có loop, AP trên tất cả cặp, và luật của MAGiC
+  (lấy top-1, chấp nhận nếu cosine > 0.825, tương đương L2² < 0.35): precision, recall, số loop sai (FP).
+  Tách riêng inter và intra. Kèm thời gian mỗi view trên CPU.
+- `pr_curve.csv`: precision và recall theo ngưỡng cosine.
+- `descriptors.npz`: descriptor của từng submap, để thử lại cách so khớp mà không trích feature lại.
+
+`python3 summarize.py results/Apart-0` in bảng so sánh.
+
+## Dùng ảnh render (bước sau)
+
+`--render-root DIR` thay ảnh chụp bằng ảnh render, với cấu trúc
+`DIR/<tên thư mục agent>/submap_0000/view_0.png ...` và, nếu có, `quality_0.npy` (mảng HxW trong [0, 1]).
+Thêm `--mask file` để pool theo bản đồ chất lượng đó và `--min-valid 0.3` để bỏ view có ít pixel tốt.
+Cách render các view này từ submap Gaussian cần GPU; script này chỉ phần DINOv2 và đánh giá.
+
+## Kiểm thử
+
+`python3 -I tests/test_synthetic.py` chạy với một scene giả (hai agent đi ngược chiều dọc một bức tường có texture)
+và một descriptor màu đơn giản thay cho DINOv2. Test này kiểm tra phần GT, chia submap, truy hồi và chỉ số;
+nó không chạy DINOv2 thật.
+
+## Lưu ý
+
+- Ở preset B0, ảnh đi qua đúng `AutoImageProcessor` như MAGiC-SLAM, nên B0 phải tái hiện hành vi gốc.
+- GeM dùng dạng chuẩn trên feature đã clamp về dương; feature DINOv2 có giá trị âm, nên đây là một lựa chọn
+  cần so với mean_patch (`--pool mean_patch`).
+- Luật ngưỡng 0.825 được tinh chỉnh cho B0; với descriptor khác hãy so bằng AP và `pr_curve.csv`.
+
+## Chạy bằng GitHub Actions (CPU, không cần máy riêng)
+
+`.github/workflows/bench.yml` cài torch bản CPU, chạy test giả lập, tải một scene ReplicaMultiagent
+(mặc định Apart-0) từ Hugging Face, chạy cả 6 preset rồi commit `results/` (gồm `summary.txt`) về nhánh main.
+Workflow tự chạy khi push lên main, hoặc chạy tay ở tab Actions với tham số `scene` và `max_frames`.
+Repo private dùng phút Actions miễn phí của tài khoản.
