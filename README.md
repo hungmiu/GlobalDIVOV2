@@ -92,5 +92,3 @@ Repo private dùng phút Actions miễn phí của tài khoản.
 Mở Kaggle > Create > New Notebook > File > Import Notebook, chọn `kaggle/dino_loop_bench_kaggle.ipynb`.
 Bật Internet trong Settings, để Accelerator là None, rồi Run All. Notebook tự ghi code, chạy test giả lập,
 tải scene từ Hugging Face, chạy 6 preset và tạo `dino_loop_results.zip` (bảng `summary.txt` và biểu đồ `summary.png`).
-
-Repo công khai từ 2026-12-29; workflow chạy trên runner CPU miễn phí của GitHub.
