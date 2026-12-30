@@ -302,6 +302,7 @@ def main():
     ap.add_argument("--submap-every", type=int, default=50, help="MAGiC ReplicaMultiagent: 50")
     ap.add_argument("--kf-every", type=int, default=10, help="frames between views when --views kf")
     ap.add_argument("--render-root", default=None, help="use rendered views instead of captured RGB")
+    ap.add_argument("--name", default="", help="result folder prefix in place of the preset name (e.g. R1W)")
     ap.add_argument("--min-valid", type=float, default=0.0, help="drop views whose mask keeps less than this fraction")
     ap.add_argument("--gt-overlap", type=float, default=0.3)
     ap.add_argument("--gt-frame-stride", type=int, default=10)
@@ -322,7 +323,7 @@ def main():
     crop, pool, views, mask = a.crop or crop, a.pool or pool, a.views or views, a.mask or mask
     if mask != "none" and pool in ("mean_all", "cls"):
         raise SystemExit("A mask only applies to --pool mean_patch or gem")
-    tag = f"{a.preset}_{crop}_{pool}_{views}_{mask}" + ("_render" if a.render_root else "")
+    tag = f"{a.name or a.preset}_{crop}_{pool}_{views}_{mask}" + ("_render" if a.render_root else "")
     out = Path(a.out) / Path(a.scene).name / tag
     out.mkdir(parents=True, exist_ok=True)
     K = np.array([[a.fx, 0, a.cx], [0, a.fy, a.cy], [0, 0, 1]])

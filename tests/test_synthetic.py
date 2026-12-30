@@ -88,6 +88,22 @@ def test_end_to_end():
                         "--submap-every", "25", "--kf-every", "5", "--gt-pixel-stride", "4", "--intra-gap", "5",
                         "--fx", str(F), "--fy", str(F), "--cx", str(W / 2), "--cy", str(H / 2)]
             bench.main()
+        # render layout used by gpu/gs_submaps.py: <root>/<agent>/submap_XXXX/view_###.png + quality_###.npy
+        rroot = Path(tmp) / "renders" / "first"
+        for ag in ("agent_0", "agent_1"):
+            for k, s in enumerate(range(0, 150, 25)):
+                d = rroot / ag / f"submap_{k:04d}"
+                d.mkdir(parents=True)
+                Image.open(scene / ag / "results" / f"frame{s:06d}.jpg").save(d / "view_000.png")
+                np.save(d / "quality_000.npy", np.ones((H // 4, W // 4), np.float16))
+        sys.argv = ["bench.py", "--scene", str(scene), "--out", str(out), "--preset", "custom", "--crop", "none",
+                    "--pool", "gem", "--mask", "file", "--render-root", str(rroot), "--name", "R1Q",
+                    "--submap-every", "25", "--gt-pixel-stride", "4", "--intra-gap", "5",
+                    "--fx", str(F), "--fy", str(F), "--cx", str(W / 2), "--cy", str(H / 2)]
+        bench.main()
+        rr = json.loads(next((out / "Synth-0").glob("R1Q_none_gem_first_file_render/report.json")).read_text())
+        b0 = json.loads(next((out / "Synth-0").glob("B0_*/report.json")).read_text())
+        assert abs(rr["inter"]["R@1"] - b0["inter"]["R@1"]) < 1e-6, (rr["inter"], b0["inter"])
         rep = json.loads(next((out / "Synth-0").glob("B0_*/report.json")).read_text())
         assert rep["inter"]["queries_with_loop"] == 12, rep["inter"]
         assert rep["inter"]["R@1"] > 0.9, rep["inter"]
