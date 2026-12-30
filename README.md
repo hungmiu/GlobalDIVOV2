@@ -92,3 +92,13 @@ Repo private dùng phút Actions miễn phí của tài khoản.
 Mở Kaggle > Create > New Notebook > File > Import Notebook, chọn `kaggle/dino_loop_bench_kaggle.ipynb`.
 Bật Internet trong Settings, để Accelerator là None, rồi Run All. Notebook tự ghi code, chạy test giả lập,
 tải scene từ Hugging Face, chạy 6 preset và tạo `dino_loop_results.zip` (bảng `summary.txt` và biểu đồ `summary.png`).
+
+## Giảm cặp loop sai (`fp_filters.py`)
+
+Sau khi `bench.py` chạy xong (cần giữ `descriptors.npz`), so sánh các bộ lọc cặp sai: ngưỡng cao hơn,
+mutual NN, margin top-1/top-2, self-similarity kiểu LoopSplat, nhất quán chuỗi 3 submap, z-score,
+trừ descriptor trung bình, và các tổ hợp:
+
+    python -I fp_filters.py results/Apart-0 --presets B0,B1,B3,B123
+
+FP được tách thành `near` (overlap 0.1 đến 0.3, ICP có thể vẫn ghép được) và `wrong` (overlap < 0.1).
