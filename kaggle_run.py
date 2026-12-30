@@ -27,7 +27,7 @@ DATASETS = {
 def sh(cmd, cwd):
     print("$", " ".join(cmd), flush=True)
     r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
-    print(r.stdout[-6000:], r.stderr[-1500:], flush=True)
+    print(r.stdout[-15000:], r.stderr[-1500:], flush=True)
     return r
 
 
