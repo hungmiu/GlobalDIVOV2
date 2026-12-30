@@ -58,10 +58,29 @@ def install(magic):
     run(["nvcc", "--version"])
     pip = [sys.executable, "-m", "pip", "install", "-q"]
     run(pip + ["open3d", "plyfile", "pytorch_msssim", "torchmetrics", "faiss-cpu"], check=True)
-    for url in ["git+https://github.com/VladimirYugay/simple-knn.git@c7e51a06a4cd84c25e769fee29ab391fe5d5ff8d",
-                "git+https://github.com/VladimirYugay/gaussian_rasterizer.git@9c40173fcc8d9b16778a1a8040295bc2f9ebf129"]:
-        r = run(pip + ["--no-build-isolation", url], env=env, capture_output=True, text=True)
-        print(r.stdout[-3000:], r.stderr[-6000:], flush=True)
+    env.setdefault("MAX_JOBS", str(os.cpu_count() or 2))
+    srcs = [("simple-knn", "https://github.com/VladimirYugay/simple-knn.git", "c7e51a06a4cd84c25e769fee29ab391fe5d5ff8d"),
+            ("gaussian_rasterizer", "https://github.com/VladimirYugay/gaussian_rasterizer.git",
+             "9c40173fcc8d9b16778a1a8040295bc2f9ebf129")]
+    for name, url, rev in srcs:
+        d = Path("/tmp/ext") / name
+        if not d.exists():
+            run(["git", "clone", "-q", "--recursive", url, d], check=True)
+            run(["git", "-C", d, "checkout", "-q", rev], check=True)
+            run(["git", "-C", d, "submodule", "update", "--init", "--recursive", "-q"])
+        shutil.rmtree(d / "build", ignore_errors=True)       # the rasterizer repo ships a stale build/ folder
+        # newer GCC no longer pulls <cstdint> in transitively: uint32_t etc. are then undefined
+        for h in list(d.rglob("*.h")) + list(d.rglob("*.cu")) + list(d.rglob("*.cuh")):
+            if "third_party" in h.parts:
+                continue
+            s = h.read_text(errors="ignore")
+            if ("uint32_t" in s or "uint64_t" in s) and "<cstdint>" not in s:
+                h.write_text("#include <cstdint>\n" + s)
+        r = run([sys.executable, "-m", "pip", "install", "-v", "--no-build-isolation", d], env=env,
+                capture_output=True, text=True)
+        log = (r.stdout + r.stderr).splitlines()
+        errs = [l for l in log if "error" in l.lower() and "-Werror" not in l][:40]
+        print(f"--- build {name}: exit {r.returncode}", *errs, *log[-40:], sep="\n", flush=True)
         r.check_returncode()
     print(f"install: {time.time() - t0:.0f} s", flush=True)
 
