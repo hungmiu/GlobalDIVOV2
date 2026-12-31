@@ -102,3 +102,21 @@ trừ descriptor trung bình, và các tổ hợp:
     python -I fp_filters.py results/Apart-0 --presets B0,B1,B3,B123
 
 FP được tách thành `near` (overlap 0.1 đến 0.3, ICP có thể vẫn ghép được) và `wrong` (overlap < 0.1).
+
+## Notebook Kaggle đã chạy
+
+| Notebook (`kaggle/`) | Kaggle | Phần cứng | Việc |
+| --- | --- | --- | --- |
+| `dino_loop_bench_kaggle.ipynb` | `dinoloop` | CPU | 6 preset trên 4 scene ReplicaMultiagent + `fp_filters.py` |
+| `dinoloop_aria.ipynb` | `dinoloop-aria` | CPU | `kaggle_run.py` trên AriaMultiagent room0, room1 |
+| `dinoloop_gs.ipynb` | `dinoloop-gs` | GPU T4 x2 | `gpu/kaggle_gs.py`: dựng submap MAGiC bằng pose GT, render ảnh đầu, ảnh rộng 4× và keyframe kèm mask alpha |
+| `dinoloop_views.ipynb` | `dinoloop-views` | CPU | `make_views_figure.py`: hình ghép những gì mỗi preset nhìn thấy |
+
+Các notebook đều bật Internet và clone repo này khi chạy, nên code trên Kaggle luôn là code mới nhất trên nhánh `main`.
+
+## Tài liệu và kết quả (`docs/`)
+
+- `docs/dinov2_survey_and_magic_code_vi.md`: survey DINOv2 cho place recognition và loop closure, và phân tích code loop detection của MAGiC-SLAM kèm file và dòng.
+- `docs/results_replica_4scenes.md`: 6 preset trên 4 scene ReplicaMultiagent.
+- `docs/results_aria.md`: AriaMultiagent room0 và room1.
+- `docs/results_gs_render_apart0.md`: ảnh render từ submap Gaussian so với ảnh chụp, Replica Apart-0.
