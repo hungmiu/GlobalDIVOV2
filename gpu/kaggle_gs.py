@@ -31,9 +31,12 @@ RUNS = [
     ("B0", [], None), ("B1", [], None), ("B123", [], None),
     ("R1", ["--preset", "B1"], "first"),                                                 # render, first pose
     ("R1W", ["--preset", "B1"], "wide"),                                                 # render, 4x area
+    ("R1WG", ["--preset", "custom", "--crop", "none", "--pool", "gem", "--mask", "none"], "wide"),    # GeM, no mask
     ("R1WQ", ["--preset", "custom", "--crop", "none", "--pool", "gem", "--mask", "file"], "wide"),
     ("R123", ["--preset", "B123"], "kf"),                                                # render, keyframes
     ("R123Q", ["--preset", "custom", "--crop", "none", "--pool", "gem", "--mask", "file"], "kf"),
+    ("R123W", ["--preset", "B123"], "kfwide"),                                           # wide at 5 kf, no mask
+    ("R123WQ", ["--preset", "custom", "--crop", "none", "--pool", "gem", "--mask", "file"], "kfwide"),
 ]
 
 
@@ -100,10 +103,79 @@ def download(ds, scene, data):
     return sdir, agents
 
 
+def run_scene(a, ds, mx, magic, out, work, scene):
+    t0 = time.time()
+    sdir, agents = download(ds, scene, a.data)
+    print(f"download {scene}: {time.time() - t0:.0f} s", flush=True)
+
+    import torch
+    ngpu = max(1, torch.cuda.device_count())
+    renders = work / "renders" / sdir.name
+    cam = [x for k, v in ds["cam"].items() for x in (f"--{k}", v)]
+    procs, logs = [], []
+    t0 = time.time()
+    for i, ag in enumerate(agents):
+        env = dict(os.environ, CUDA_VISIBLE_DEVICES=str(i % ngpu))
+        log = open(work / f"gs_{ag.name}.log", "w")
+        cmd = [sys.executable, "-u", HERE / "gs_submaps.py", "--magic", magic, "--agent-dir", ag, "--out", renders,
+               "--submap-every", ds["every"], "--kf-every", ds["kf"], "--max-frames", mx,
+               "--iter-scale", a.iter_scale, "--wide-kf"] + cam
+        print("$", " ".join(map(str, cmd)), f"(GPU {i % ngpu})", flush=True)
+        procs.append(subprocess.Popen(list(map(str, cmd)), env=env, stdout=log, stderr=subprocess.STDOUT))
+        logs.append(work / f"gs_{ag.name}.log")
+        if i % ngpu == ngpu - 1:   # one agent per GPU at a time
+            for p in procs[-ngpu:]:
+                p.wait()
+    for p in procs:
+        p.wait()
+    for lg in logs:
+        print(f"===== {lg.name}\n" + "".join(open(lg).readlines()[-6:]), flush=True)
+    bad = [p.returncode for p in procs if p.returncode]
+    print(f"submaps + renders {scene}: {time.time() - t0:.0f} s, failed: {bad}", flush=True)
+    if bad:
+        print("".join(open(logs[0]).readlines()[-60:]), flush=True)
+        return False
+
+    bench_cam = ["--fx", ds["cam"]["fx"], "--fy", ds["cam"]["fy"], "--cx", ds["cam"]["cx"], "--cy", ds["cam"]["cy"],
+                 "--submap-every", ds["every"], "--kf-every", ds["kf"], "--max-frames", mx, "--threads", os.cpu_count()]
+    if a.dataset == "aria":
+        bench_cam += ["--gt-frame-stride", 5]
+    runs = [r for r in RUNS if not a.runs or r[0] in a.runs.split(",")]
+    for name, extra, rset in runs:
+        cmd = [sys.executable, "-I", "bench.py", "--scene", sdir, "--out", "results"] + bench_cam
+        cmd += (["--preset", name] if not extra else extra)
+        if rset:
+            cmd += ["--render-root", renders / rset, "--name", name]
+        t1 = time.time()
+        r = run(cmd, cwd=work, capture_output=True, text=True)
+        print(r.stdout[-1200:], r.stderr[-1500:], f"--- {scene} {name}: {time.time() - t1:.0f} s", flush=True)
+    r = run([sys.executable, "-I", "summarize.py", f"results/{sdir.name}"], cwd=work, capture_output=True, text=True)
+    print(r.stdout, r.stderr[-1500:], flush=True)
+    (work / "results" / sdir.name / "summary.txt").write_text(r.stdout)
+    presets = ",".join(name for name, _, _ in runs)
+    r = run([sys.executable, "-I", "fp_filters.py", f"results/{sdir.name}", "--presets", presets], cwd=work,
+            capture_output=True, text=True)
+    print(r.stdout[-40000:], r.stderr[-1500:], flush=True)
+    for f in glob.glob(str(work / "results" / "**" / "descriptors.npz"), recursive=True):
+        os.remove(f)
+    # a small sample of renders for figures: first 6 submaps of each agent, every render set
+    sample = work / "render_sample" / sdir.name
+    for rset in ("first", "wide", "kf", "kfwide"):
+        for ag in agents:
+            for d in sorted((renders / rset / ag.name).glob("submap_*"))[:6]:
+                shutil.copytree(d, sample / rset / ag.name / d.name, dirs_exist_ok=True)
+    for st in renders.glob("stats_*.json"):
+        shutil.copy(st, sample / st.name)
+    shutil.rmtree(renders, ignore_errors=True)     # free disk before the next scene
+    shutil.rmtree(sdir, ignore_errors=True)
+    return True
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dataset", choices=sorted(DS), default="replica")
-    ap.add_argument("--scene", default="Apart-0")
+    ap.add_argument("--scene", default="Apart-0", help="one scene or a comma-separated list, run in order")
+    ap.add_argument("--runs", default="", help="comma-separated subset of RUNS names (default: all)")
     ap.add_argument("--iter-scale", type=float, default=1.0)
     ap.add_argument("--max-frames", type=int, default=None)
     ap.add_argument("--magic", default="/tmp/magic")
@@ -120,69 +192,13 @@ def main():
         shutil.copy(ROOT / f, work / f)
     if not a.skip_install:
         install(magic)
-    t0 = time.time()
-    sdir, agents = download(ds, a.scene, a.data)
-    print(f"download: {time.time() - t0:.0f} s", flush=True)
-
-    import torch
-    ngpu = max(1, torch.cuda.device_count())
-    renders = work / "renders" / sdir.name
-    cam = [x for k, v in ds["cam"].items() for x in (f"--{k}", v)]
-    procs, logs = [], []
-    t0 = time.time()
-    for i, ag in enumerate(agents):
-        env = dict(os.environ, CUDA_VISIBLE_DEVICES=str(i % ngpu))
-        log = open(work / f"gs_{ag.name}.log", "w")
-        cmd = [sys.executable, "-u", HERE / "gs_submaps.py", "--magic", magic, "--agent-dir", ag, "--out", renders,
-               "--submap-every", ds["every"], "--kf-every", ds["kf"], "--max-frames", mx,
-               "--iter-scale", a.iter_scale] + cam
-        print("$", " ".join(map(str, cmd)), f"(GPU {i % ngpu})", flush=True)
-        procs.append(subprocess.Popen(list(map(str, cmd)), env=env, stdout=log, stderr=subprocess.STDOUT))
-        logs.append(work / f"gs_{ag.name}.log")
-        if i % ngpu == ngpu - 1:   # one agent per GPU at a time
-            for p in procs[-ngpu:]:
-                p.wait()
-    for p in procs:
-        p.wait()
-    for lg in logs:
-        print(f"===== {lg.name}\n" + "".join(open(lg).readlines()[-12:]), flush=True)
-    bad = [p.returncode for p in procs if p.returncode]
-    print(f"submaps + renders: {time.time() - t0:.0f} s, failed: {bad}", flush=True)
-    if bad:
-        print("".join(open(logs[0]).readlines()[-60:]), flush=True)
-        raise SystemExit(1)
-
-    bench_cam = ["--fx", ds["cam"]["fx"], "--fy", ds["cam"]["fy"], "--cx", ds["cam"]["cx"], "--cy", ds["cam"]["cy"],
-                 "--submap-every", ds["every"], "--kf-every", ds["kf"], "--max-frames", mx, "--threads", os.cpu_count()]
-    if a.dataset == "aria":
-        bench_cam += ["--gt-frame-stride", 5]
-    for name, extra, rset in RUNS:
-        cmd = [sys.executable, "-I", "bench.py", "--scene", sdir, "--out", "results"] + bench_cam
-        cmd += (["--preset", name] if not extra else extra)
-        if rset:
-            cmd += ["--render-root", renders / rset, "--name", name]
-        t1 = time.time()
-        r = run(cmd, cwd=work, capture_output=True, text=True)
-        print(r.stdout[-2500:], r.stderr[-2000:], f"--- {name}: {time.time() - t1:.0f} s", flush=True)
-    r = run([sys.executable, "-I", "summarize.py", f"results/{sdir.name}"], cwd=work, capture_output=True, text=True)
-    print(r.stdout, r.stderr[-1500:], flush=True)
-    (work / "results" / sdir.name / "summary.txt").write_text(r.stdout)
-    presets = ",".join(name for name, _, _ in RUNS)
-    r = run([sys.executable, "-I", "fp_filters.py", f"results/{sdir.name}", "--presets", presets], cwd=work,
-            capture_output=True, text=True)
-    print(r.stdout[-15000:], r.stderr[-1500:], flush=True)
-    for f in glob.glob(str(work / "results" / "**" / "descriptors.npz"), recursive=True):
-        os.remove(f)
-    shutil.make_archive(str(out / f"results_gs_{a.dataset}_{a.scene}"), "zip", work, "results")
-    # a small sample of renders for figures: first 6 submaps of each agent, all three sets
-    sample = work / "render_sample"
-    for rset in ("first", "wide", "kf"):
-        for ag in agents:
-            for d in sorted((renders / rset / ag.name).glob("submap_*"))[:6]:
-                shutil.copytree(d, sample / rset / ag.name / d.name)
-    for st in renders.glob("stats_*.json"):
-        shutil.copy(st, sample / st.name)
-    shutil.make_archive(str(out / f"render_sample_{a.dataset}_{a.scene}"), "zip", sample)
+    for scene in a.scene.split(","):
+        ok = run_scene(a, ds, mx, magic, out, work, scene)
+        # zip after every scene so a later failure or timeout keeps what is done
+        shutil.make_archive(str(out / f"results_gs_{a.dataset}"), "zip", work, "results")
+        if (work / "render_sample").exists():
+            shutil.make_archive(str(out / f"render_sample_gs_{a.dataset}"), "zip", work / "render_sample")
+        print(f"===== scene {scene} {'done' if ok else 'FAILED'}", flush=True)
     print("done", sorted(p.name for p in out.glob("*.zip")), flush=True)
 
 

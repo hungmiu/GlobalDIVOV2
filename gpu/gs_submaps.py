@@ -9,6 +9,7 @@ MAGiC would build if tracking were perfect. For each finished submap we save, in
   <out>/wide/<agent>/submap_XXXX/view_000.png   quality_000.npy   same pose, canvas 2W x 2H, same focal
                                                                     (4 x the area), stored at W x H
   <out>/kf/<agent>/submap_XXXX/view_###.png     quality_###.npy   renders at every --kf-every-th frame
+  <out>/kfwide/<agent>/submap_XXXX/...                              (--wide-kf) wide renders at those frames
 
 quality = rendered alpha (accumulated opacity) in [0, 1]: it is ~1 where the submap has Gaussians and
 falls to 0 where nothing was mapped (outside the observed frustums, holes, far background). It needs no
@@ -47,6 +48,7 @@ def main():
     ap.add_argument("--cx", type=float, default=599.5)
     ap.add_argument("--cy", type=float, default=339.5)
     ap.add_argument("--depth-scale", type=float, default=6553.5)
+    ap.add_argument("--wide-kf", action="store_true", help="also save wide renders at keyframe poses (kfwide/)")
     ap.add_argument("--quality-stride", type=int, default=4, help="store quality maps at 1/stride")
     a = ap.parse_args()
 
@@ -118,11 +120,18 @@ def main():
         st["psnr_first"], st["alpha_first"] = save_view("first", k, 0, r, dataset[start][1])
         r = render_gaussian_model(gm, get_render_settings(2 * a.W, 2 * a.H, Kw, w2c))
         _, st["alpha_wide"] = save_view("wide", k, 0, r)
-        ps = []
+        ps, aw = [], []
         for i, f in enumerate(range(start, end, a.kf_every)):
-            r = render_gaussian_model(gm, get_render_settings(a.W, a.H, K, np.linalg.inv(dataset.poses[f])))
+            w2c_f = np.linalg.inv(dataset.poses[f])
+            r = render_gaussian_model(gm, get_render_settings(a.W, a.H, K, w2c_f))
             p, _ = save_view("kf", k, i, r, dataset[f][1])
             ps.append(p)
+            if a.wide_kf:   # wide (2W x 2H, same focal) render at every keyframe pose
+                r = render_gaussian_model(gm, get_render_settings(2 * a.W, 2 * a.H, Kw, w2c_f))
+                _, al = save_view("kfwide", k, i, r)
+                aw.append(al)
+        if aw:
+            st["alpha_kfwide_mean"] = float(np.mean(aw))
         st["psnr_kf_mean"] = float(np.mean(ps))
         return st
 
