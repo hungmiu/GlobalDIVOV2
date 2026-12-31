@@ -120,4 +120,4 @@ Các notebook đều bật Internet và clone repo này khi chạy, nên code tr
 - `docs/results_replica_4scenes.md`: 6 preset trên 4 scene ReplicaMultiagent.
 - `docs/results_aria.md`: AriaMultiagent room0 và room1.
 - `docs/results_gs_render_apart0.md`: ảnh render từ submap Gaussian so với ảnh chụp, Replica Apart-0.
-- `docs/results_gs_r1wq_more_scenes.md`: R1WQ (ảnh rộng + GeM + mask alpha), R1WG, R123WQ trên Aria room0, room1, Replica Apart-0, Apart-1 (pose GT).
+- `docs/results_gs_r1wq_more_scenes.md`: R1WQ (ảnh rộng + GeM + mask alpha), R1WG, R123WQ trên Aria room0, room1 và 4 scene Replica, kèm bảng gộp (pose GT).
