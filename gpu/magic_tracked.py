@@ -31,6 +31,9 @@ MAGIC = os.environ.get("MAGIC_DIR", "/tmp/magic")
 sys.path.insert(0, MAGIC)
 os.chdir(MAGIC)
 
+import open3d as o3d  # noqa: E402
+if not hasattr(o3d, "open3d"):   # MAGiC calls o3d.open3d.camera..., an alias newer open3d (>0.18) dropped
+    o3d.open3d = o3d
 import torch  # noqa: E402
 from src.entities.magic_slam import MAGiCSLAM  # noqa: E402
 
@@ -43,12 +46,24 @@ def kf_poses(agent_submaps, key):
     return np.concatenate(out)
 
 
+def _align(e, g):
+    """Horn/Kabsch rigid alignment of positions e onto g (no scale), as MAGiC's tracking_eval.align."""
+    me, mg = e.mean(0), g.mean(0)
+    U, _, Vt = np.linalg.svd((g - mg).T @ (e - me))
+    S = np.eye(3)
+    if np.linalg.det(U) * np.linalg.det(Vt) < 0:
+        S[2, 2] = -1
+    R = U @ S @ Vt
+    return (R @ (e - me).T).T + mg
+
+
+def _rmse(e, g):
+    return float(np.sqrt(np.mean(np.sum((e - g) ** 2, axis=1))))
+
 def ate_cm(est, gt):
     """ATE RMSE (cm) of keyframe positions: in the common frame (first pose is GT) and after Horn alignment."""
-    from src.utils.tracking_eval import align_trajectories, compute_ate
-    e, g = est[:, :3, 3], gt[:, :3, 3]
-    return {"rmse_cm": 100 * compute_ate(e, g)["rmse"],
-            "rmse_aligned_cm": 100 * compute_ate(align_trajectories(e, g), g)["rmse"], "n": int(len(e))}
+    e, g = np.asarray(est)[:, :3, 3], np.asarray(gt)[:, :3, 3]
+    return {"rmse_cm": 100 * _rmse(e, g), "rmse_aligned_cm": 100 * _rmse(_align(e, g), g), "n": int(len(e))}
 
 
 class TrackedSLAM(MAGiCSLAM):
@@ -66,7 +81,12 @@ class TrackedSLAM(MAGiCSLAM):
         procs = [mp.Process(target=self.start_agent, args=(a, pipes[a][1])) for a in self.agent_ids]
         for p in procs:
             p.start()
-        for a in self.agent_ids:
+        for a, p in zip(self.agent_ids, procs):
+            while not self.pipes[a].poll(30):      # an agent that crashed never sends: do not wait forever
+                if not p.is_alive():
+                    for q in procs:
+                        q.kill()
+                    raise SystemExit(f"agent {a} exited with code {p.exitcode} before sending its submaps")
             msg, subs = self.pipes[a].recv()
             self.agents_submaps[a] = subs
         t_slam = time.time() - t0

@@ -38,6 +38,12 @@ sys.path.insert(0, MAGIC)
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 
+def o3d_compat():
+    import open3d as o3d
+    if not hasattr(o3d, "open3d"):
+        o3d.open3d = o3d
+
+
 def load_desc(path):
     z = np.load(path)
     out = {}
@@ -118,11 +124,23 @@ def kf_poses(subs, key):
                            for s in subs])
 
 
+def _align(e, g):
+    """Horn/Kabsch rigid alignment of positions e onto g (no scale), as MAGiC's tracking_eval.align."""
+    me, mg = e.mean(0), g.mean(0)
+    U, _, Vt = np.linalg.svd((g - mg).T @ (e - me))
+    S = np.eye(3)
+    if np.linalg.det(U) * np.linalg.det(Vt) < 0:
+        S[2, 2] = -1
+    R = U @ S @ Vt
+    return (R @ (e - me).T).T + mg
+
+
+def _rmse(e, g):
+    return float(np.sqrt(np.mean(np.sum((e - g) ** 2, axis=1))))
+
 def ate(est, gt):
-    from src.utils.tracking_eval import align_trajectories, compute_ate
-    e, g = est[:, :3, 3], gt[:, :3, 3]
-    return {"rmse_cm": 100 * compute_ate(e, g)["rmse"],
-            "rmse_aligned_cm": 100 * compute_ate(align_trajectories(e, g), g)["rmse"]}
+    e, g = np.asarray(est)[:, :3, 3], np.asarray(gt)[:, :3, 3]
+    return {"rmse_cm": 100 * _rmse(e, g), "rmse_aligned_cm": 100 * _rmse(_align(e, g), g)}
 
 
 def close_loops(agents_submaps, pairs, ov, a):
@@ -186,6 +204,7 @@ def main():
     ap.add_argument("--gt-overlap", type=float, default=0.3)
     a = ap.parse_args()
 
+    o3d_compat()
     import torch
     agents_submaps = torch.load(a.submaps, map_location="cpu", weights_only=False)
     ov = load_overlap(a.scene_dir)

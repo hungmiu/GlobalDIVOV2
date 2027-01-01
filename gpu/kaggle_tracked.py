@@ -39,7 +39,7 @@ def run(cmd, **kw):
     return subprocess.run(list(map(str, cmd)), **kw)
 
 
-def run_scene(a, dataset, scene, magic, work):
+def run_scene(a, dataset, scene, magic, work, frames=0):
     ds = kaggle_gs.DS[dataset]
     t0 = time.time()
     sdir, agents = kaggle_gs.download(ds, scene, a.data)
@@ -53,10 +53,15 @@ def run_scene(a, dataset, scene, magic, work):
     shutil.rmtree(tout, ignore_errors=True)
     cmd = [sys.executable, "-u", HERE / "magic_tracked.py", "--config", CONFIG[scene], "--input", clean,
            "--out", tout]
-    if a.frame_limit:
-        cmd += ["--frame-limit", a.frame_limit]
+    frames = frames or a.frame_limit
+    if frames:
+        cmd += ["--frame-limit", frames]
     t0 = time.time()
-    r = run(cmd, env=dict(os.environ, MAGIC_DIR=str(magic)))
+    try:   # a hung run must not eat the GPU quota
+        r = run(cmd, env=dict(os.environ, MAGIC_DIR=str(magic)), timeout=a.timeout_h * 3600)
+    except subprocess.TimeoutExpired:
+        print(f"MAGiC tracked {scene}: TIMEOUT after {a.timeout_h} h", flush=True)
+        return False
     print(f"MAGiC tracked {scene}: {time.time() - t0:.0f} s, exit {r.returncode}", flush=True)
     res = work / "results" / sdir.name
     res.mkdir(parents=True, exist_ok=True)
@@ -66,7 +71,7 @@ def run_scene(a, dataset, scene, magic, work):
     if r.returncode:
         return False
 
-    mx = a.frame_limit or ds["max"]
+    mx = frames or ds["max"]
     bench = ["--fx", ds["cam"]["fx"], "--fy", ds["cam"]["fy"], "--cx", ds["cam"]["cx"], "--cy", ds["cam"]["cy"],
              "--submap-every", ds["every"], "--kf-every", ds["kf"], "--max-frames", mx, "--threads", os.cpu_count()]
     if dataset == "aria":
@@ -97,12 +102,14 @@ def run_scene(a, dataset, scene, magic, work):
                 shutil.copytree(d, sample / rset / ag.name / d.name, dirs_exist_ok=True)
     shutil.rmtree(tout, ignore_errors=True)       # submaps.pt and agent checkpoints are several GB
     shutil.rmtree(sdir, ignore_errors=True)
-    return True
+    return (res / "loop_pgo.json").exists()
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--scenes", default="replica:Apart-0", help="comma list of dataset:scene, run in order")
+    ap.add_argument("--scenes", default="replica:Apart-0",
+                    help="comma list of dataset:scene[:frames], run in order (frames: per-agent frame limit)")
+    ap.add_argument("--timeout-h", type=float, default=9.0, help="kill one scene's SLAM run after this many hours")
     ap.add_argument("--frame-limit", type=int, default=0, help="frames per agent (timing runs)")
     ap.add_argument("--magic", default="/tmp/magic")
     ap.add_argument("--data", default="/tmp/data")
@@ -120,13 +127,16 @@ def main():
         run([sys.executable, "-m", "pip", "install", "-q", "graphslam", "roma", "wandb", "trimesh", "imageio"],
             check=True)
     for item in a.scenes.split(","):
-        dataset, scene = item.split(":")
+        dataset, scene, *fr = item.split(":")
         t0 = time.time()
-        ok = run_scene(a, dataset, scene, magic, work)
+        ok = run_scene(a, dataset, scene, magic, work, int(fr[0]) if fr else 0)
         shutil.make_archive(str(out / "results_tracked"), "zip", work, "results")
         if (work / "render_sample").exists():
             shutil.make_archive(str(out / "render_sample_tracked"), "zip", work / "render_sample")
         print(f"===== scene {scene} {'done' if ok else 'FAILED'} in {time.time() - t0:.0f} s", flush=True)
+        if not ok:   # do not spend GPU hours on the next scenes with a broken pipeline
+            print("stopping: fix the failure above first", flush=True)
+            break
 
 
 if __name__ == "__main__":
